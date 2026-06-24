@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Magppie · Kitchen Plan Extractor</title>
+<style>
+  :root { --green:#16302A; --green2:#0E211D; --paper:#F3EFE6; --line:#E4DCCB; --ink:#2B2B24; --sub:#6E6C5F; --brass:#B0894C; --wash:#7CA6AD; --warn:#BC4F2C; --ok:#3E7A5E; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--green2); color:var(--ink); font:14px/1.5 ui-sans-serif,system-ui,sans-serif; }
+  .wrap { max-width:1080px; margin:0 auto; padding:24px; }
+  header { display:flex; align-items:baseline; gap:12px; margin-bottom:18px; }
+  .brand { color:var(--paper); font-weight:800; letter-spacing:.18em; font-size:20px; }
+  .tag { color:var(--brass); font-size:12px; letter-spacing:.22em; text-transform:uppercase; }
+  .grid { display:grid; grid-template-columns:340px 1fr; gap:16px; }
+  @media (max-width:820px){ .grid{ grid-template-columns:1fr; } }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .drop { background:var(--green); border:1px dashed rgba(255,255,255,.25); border-radius:12px; padding:22px; text-align:center; color:#EFE9DA; cursor:pointer; transition:.15s; }
+  .drop:hover, .drop.hot { background:#21433A; border-color:var(--brass); }
+  .drop b { color:#fff; } .drop small { color:#9b977f; display:block; margin-top:6px; }
+  input[type=file]{ display:none; }
+  h2 { font-size:12px; letter-spacing:.12em; text-transform:uppercase; color:var(--green); margin:0 0 10px; }
+  .muted { color:var(--sub); font-size:12px; }
+  svg { width:100%; background:#FBF8F1; border-radius:8px; display:block; }
+  pre { background:#0E211D; color:#cfe6dc; border-radius:8px; padding:12px; overflow:auto; font:12px/1.45 ui-monospace,monospace; max-height:300px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  .pill { background:rgba(0,0,0,.05); color:var(--sub); border-radius:6px; padding:3px 8px; font-size:11px; font-weight:600; }
+  .warn { color:var(--warn); } .err { color:var(--warn); font-weight:600; }
+  .legend { display:flex; gap:14px; margin-top:8px; font-size:11px; color:var(--sub); }
+  .sw { width:11px; height:11px; border-radius:2px; display:inline-block; vertical-align:-1px; margin-right:5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><span class="brand">MAGPPIE</span><span class="tag">Kitchen Plan Extractor</span></header>
+  <div class="grid">
+    <div>
+      <label class="drop" id="drop">
+        <b>Drop a DWG / DXF floor plan</b>
+        <small>or click to choose · DWG needs the converter env set</small>
+        <input id="file" type="file" accept=".dwg,.dxf" />
+      </label>
+      <div class="card" style="margin-top:14px;">
+        <h2>Detected</h2>
+        <div id="meta" class="muted">No file yet.</div>
+        <div class="row" id="pills"></div>
+      </div>
+      <div class="card" style="margin-top:14px;">
+        <h2>Raw result</h2>
+        <pre id="json">—</pre>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Extracted kitchen</h2>
+      <svg id="view" viewBox="0 0 100 60" preserveAspectRatio="xMidYMid meet" style="min-height:420px;"></svg>
+      <div class="legend">
+        <span><span class="sw" style="background:#16302A"></span>wall</span>
+        <span><span class="sw" style="background:#B0894C"></span>door</span>
+        <span><span class="sw" style="background:#7CA6AD"></span>window</span>
+        <span><span class="sw" style="background:#CC9A57"></span>fixture (anchor hint)</span>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const $ = (s)=>document.querySelector(s);
+const drop=$('#drop'), file=$('#file');
+['dragenter','dragover'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('hot');}));
+['dragleave','drop'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.remove('hot');}));
+drop.addEventListener('drop',ev=>{ if(ev.dataTransfer.files[0]) send(ev.dataTransfer.files[0]); });
+file.addEventListener('change',()=>{ if(file.files[0]) send(file.files[0]); });
+
+async function send(f){
+  $('#meta').innerHTML = 'Uploading <b>'+f.name+'</b> …';
+  $('#json').textContent='…'; $('#pills').innerHTML=''; $('#view').innerHTML='';
+  try{
+    const buf = await f.arrayBuffer();
+    const res = await fetch('/api/extract',{ method:'POST', headers:{'content-type':'application/octet-stream','x-filename':f.name}, body:buf });
+    const data = await res.json();
+    render(data, f);
+  }catch(err){ $('#meta').innerHTML='<span class="err">Request failed: '+err.message+'</span>'; }
+}
+
+function render(d, f){
+  $('#json').textContent = JSON.stringify(d, null, 2);
+  if(d.error){ $('#meta').innerHTML = '<span class="err">'+d.error+'</span>'; return; }
+  const det=d.detected||{};
+  $('#meta').innerHTML = 'Room <b>'+(det.label||'?')+'</b>'+(det.dimsText?' · '+det.dimsText:'');
+  const pills=[]; 
+  pills.push(p('strategy '+(d.room?.strategy||'?')));
+  pills.push(p('scale ×'+(det.unitScale ?? '?')));
+  if(d.room?.bbox) pills.push(p(d.room.bbox.w+' × '+d.room.bbox.h+' mm'));
+  pills.push(p((d.openings?.length||0)+' openings'));
+  pills.push(p((d.fixtures?.length||0)+' fixtures'));
+  if(d.candidates?.length>1) pills.push(p(d.candidates.length+' kitchen rooms'));
+  $('#pills').innerHTML = pills.join('');
+  if(d.warnings?.length) $('#pills').innerHTML += '<div class="muted warn" style="width:100%;margin-top:6px">⚠ '+d.warnings.join(' · ')+'</div>';
+  draw(d);
+}
+const p=(t)=>'<span class="pill">'+t+'</span>';
+
+function draw(d){
+  const r=d.room; if(!r) return;
+  const W=r.bbox.w, H=r.bbox.h, pad=Math.max(W,H)*0.12;
+  const svg=$('#view'); svg.setAttribute('viewBox', (-pad)+' '+(-pad)+' '+(W+2*pad)+' '+(H+2*pad));
+  const fs=Math.max(W,H)/40; const flipY=(y)=>H-y; // CAD y-up -> screen y-down
+  let s='';
+  // room fill
+  const poly=r.polygon.map(pt=>pt[0]+','+flipY(pt[1])).join(' ');
+  s+='<polygon points="'+poly+'" fill="#fff" stroke="none"/>';
+  // walls
+  for(const w of r.walls) s+='<line x1="'+w.a[0]+'" y1="'+flipY(w.a[1])+'" x2="'+w.b[0]+'" y2="'+flipY(w.b[1])+'" stroke="#16302A" stroke-width="'+(Math.max(W,H)/55)+'" stroke-linecap="square"/>';
+  // openings
+  for(const o of (d.openings||[])){
+    const col = o.type==='door' ? '#B0894C' : '#7CA6AD';
+    const c=o.center;
+    s+='<circle cx="'+c[0]+'" cy="'+flipY(c[1])+'" r="'+(Math.max(W,H)/55*1.1)+'" fill="#FBF8F1" stroke="'+col+'" stroke-width="'+(Math.max(W,H)/120)+'"/>';
+    s+='<text x="'+c[0]+'" y="'+(flipY(c[1])-fs*0.9)+'" font-size="'+(fs*0.7)+'" text-anchor="middle" font-family="ui-monospace,monospace" fill="'+col+'">'+o.type+' '+o.width+'</text>';
+  }
+  // fixtures
+  for(const fx of (d.fixtures||[])){
+    const c=fx.center;
+    s+='<circle cx="'+c[0]+'" cy="'+flipY(c[1])+'" r="'+(fs*0.9)+'" fill="#ECCBA0" stroke="#CC9A57" stroke-width="'+(Math.max(W,H)/160)+'"/>';
+    s+='<text x="'+c[0]+'" y="'+(flipY(c[1])+fs*0.35)+'" font-size="'+(fs*0.62)+'" text-anchor="middle" font-family="ui-monospace,monospace" fill="#7a5a2e">'+fx.type+'</text>';
+  }
+  // dims
+  s+='<text x="'+(W/2)+'" y="'+(H+pad*0.6)+'" font-size="'+fs+'" text-anchor="middle" font-family="ui-monospace,monospace" fill="#6E6C5F">'+W+' mm</text>';
+  svg.innerHTML=s;
+}
+</script>
+</body>
+</html>
